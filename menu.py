@@ -29,6 +29,7 @@ def print_table(title, df):
 def run_menu(league_name, standings_df, bootstrap):
     latest = fpl_api.latest_finished_gameweek(bootstrap)
     history_df = None  # fetched the first time a feature needs it, then reused
+    fixtures_df = None  # same idea: fetched once, then reused
 
     menu = """
 ========== FPL MENU ==========
@@ -38,6 +39,7 @@ def run_menu(league_name, standings_df, bootstrap):
 4. Player of the week
 5. Hall of fame
 6. 1st place manager's GW1 picks
+7. Team attack & defence form
 0. Exit
 """
 
@@ -91,6 +93,14 @@ def run_menu(league_name, standings_df, bootstrap):
                 if gw1_picks:
                     print(f"Active Chip Used in GW1: {gw1_picks.get('active_chip')}")
                     print(f"Total Team Picks Fetched: {len(gw1_picks.get('picks', []))}")
+
+            elif choice == "7":
+                if fixtures_df is None:
+                    print("Fetching fixtures...")
+                    fixtures_df = fpl_api.fetch_fixtures()
+                form_df = stats.team_form(bootstrap, fixtures_df)
+                print_table("STRONGEST ATTACKS (last 5 matches)", stats.strongest_attacks(form_df))
+                print_table("STRONGEST DEFENCES (last 5 matches)", stats.strongest_defences(form_df))
 
             else:
                 print("Please choose one of the numbers in the menu.")

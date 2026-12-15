@@ -158,3 +158,20 @@ def fetch_gameweek_live(gameweek):
             }
         )
     return pd.DataFrame(rows)
+
+def fetch_fixtures():
+    """Every match of the season, played and upcoming."""
+    fixtures = fetch_json(f"{BASE_URL}/fixtures/")
+    rows = []
+    for fixture in fixtures:
+        rows.append(
+            {
+                "gameweek": fixture["event"],          # None if the match has no date yet
+                "home_team": fixture["team_h"],
+                "away_team": fixture["team_a"],
+                "home_score": fixture["team_h_score"],  # None until the match is played
+                "away_score": fixture["team_a_score"],
+                "finished": fixture["finished"],
+            }
+        )
+    return pd.DataFrame(rows)

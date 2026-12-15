@@ -71,3 +71,61 @@ def hall_of_fame(history_df, up_to_gameweek):
         .sort_values(["wins", "best_winning_score"], ascending=False)
     )
     return roll_of_honour, leaderboard
+def team_form(bootstrap, fixtures_df, last_n=5):
+    """
+    Attack and defence numbers for every club, per game:
+      season: all finished matches
+      form:   only the club's last `last_n` finished matches
+    fixtures_df is the table from fpl_api.fetch_fixtures().
+    """
+    played = fixtures_df[fixtures_df["finished"] == True]
+    if played.empty:
+        return pd.DataFrame()
+
+    # each match becomes two rows, one from each club's point of view
+    home = played.rename(
+        columns={"home_team": "team", "home_score": "scored", "away_score": "conceded"}
+    )
+    away = played.rename(
+        columns={"away_team": "team", "away_score": "scored", "home_score": "conceded"}
+    )
+    matches = pd.concat([home, away])[["gameweek", "team", "scored", "conceded"]]
+    matches["clean_sheet"] = matches["conceded"] == 0
+
+    season = matches.groupby("team").agg(
+        games=("scored", "count"),
+        scored_pg=("scored", "mean"),
+        conceded_pg=("conceded", "mean"),
+        clean_sheets=("clean_sheet", "sum"),
+    )
+
+    recent = matches.sort_values("gameweek").groupby("team").tail(last_n)
+    form = recent.groupby("team").agg(
+        form_scored_pg=("scored", "mean"),
+        form_conceded_pg=("conceded", "mean"),
+    )
+
+    teams = pd.DataFrame(bootstrap["teams"])[["id", "name"]].rename(
+        columns={"id": "team", "name": "club"}
+    )
+
+    table = season.join(form).reset_index().merge(teams, on="team", how="left")
+    table = table.round(2)
+    return table[
+        ["club", "games", "scored_pg", "conceded_pg", "clean_sheets",
+         "form_scored_pg", "form_conceded_pg"]
+    ]
+
+
+def strongest_attacks(team_form_df):
+    """Clubs sorted by goals scored per game in recent form, highest first."""
+    return team_form_df.sort_values(
+        by=["form_scored_pg", "scored_pg"], ascending=False
+    ).reset_index(drop=True)
+
+
+def strongest_defences(team_form_df):
+    """Clubs sorted by goals conceded per game in recent form, lowest first."""
+    return team_form_df.sort_values(
+        by=["form_conceded_pg", "conceded_pg"], ascending=True
+    ).reset_index(drop=True)
