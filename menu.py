@@ -31,6 +31,8 @@ def run_menu(league_name, standings_df, bootstrap):
     upcoming_gw = fpl_api.next_gameweek(bootstrap)
     history_df = None  # fetched the first time a feature needs it, then reused
     fixtures_df = None  # same idea: fetched once, then reused
+    captain_reports = {}  # captain report per gameweek, so each gameweek is fetched once
+    chips_df = None  # chips played by every manager, fetched once
 
     menu = """
 ========== FPL MENU ==========
@@ -42,6 +44,8 @@ def run_menu(league_name, standings_df, bootstrap):
 6. 1st place manager's GW1 picks
 7. Team attack & defence form
 8. Next gameweek matchups
+9. Captain points & regret
+10. Bench points wasted
 0. Exit
 """
 
@@ -59,6 +63,14 @@ def run_menu(league_name, standings_df, bootstrap):
 
         if choice == "8" and upcoming_gw is None:
             print("There is no upcoming gameweek: the season is over.")
+            continue
+
+        if choice == "9" and latest is None:
+            print("No gameweek has finished yet.")
+            continue
+
+        if choice == "10" and latest is None:
+            print("No gameweek has finished yet.")
             continue
 
         try:
@@ -116,6 +128,27 @@ def run_menu(league_name, standings_df, bootstrap):
                 matchups_df = stats.next_gameweek_matchups(bootstrap, fixtures_df, form_df, upcoming_gw)
                 print_table(f"BEST ATTACKING MATCHUPS - GW{upcoming_gw}", stats.best_attacking_matchups(matchups_df))
                 print_table(f"BEST CLEAN SHEET CHANCES - GW{upcoming_gw}", stats.best_clean_sheet_matchups(matchups_df))
+
+            elif choice == "9":
+                gw = ask_gameweek(latest)
+                if gw not in captain_reports:
+                    print(f"Fetching GW{gw} picks for {len(standings_df)} managers...")
+                    picks_df = fpl_api.build_league_picks(standings_df, gw)
+                    live_df = fpl_api.fetch_gameweek_live(gw)
+                    captain_reports[gw] = stats.captain_report(bootstrap, picks_df, live_df)
+                print_table(f"CAPTAIN POINTS - GW{gw}", stats.captain_points_table(captain_reports[gw]))
+                print_table(f"CAPTAIN REGRET - GW{gw}", stats.captain_regret_table(captain_reports[gw]))
+
+            elif choice == "10":
+                if history_df is None:
+                    print(f"Fetching gameweek history for {len(standings_df)} managers...")
+                    history_df = fpl_api.build_league_history(standings_df)
+                if chips_df is None:
+                    print(f"Fetching chips for {len(standings_df)} managers...")
+                    chips_df = fpl_api.build_league_chips(standings_df)
+                leaderboard, worst_weeks = stats.bench_points_wasted(history_df, chips_df, latest)
+                print_table(f"BENCH POINTS WASTED - GW1 to GW{latest}", leaderboard)
+                print_table("BIGGEST BENCH HAULS", worst_weeks)
 
             else:
                 print("Please choose one of the numbers in the menu.")
