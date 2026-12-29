@@ -175,3 +175,9 @@ def fetch_fixtures():
             }
         )
     return pd.DataFrame(rows)
+
+
+def next_gameweek(bootstrap):
+    """The upcoming gameweek number (the next deadline), or None after the last gameweek."""
+    upcoming = [event["id"] for event in bootstrap["events"] if event["is_next"]]
+    return upcoming[0] if upcoming else None
