@@ -1,0 +1,8 @@
+# Google service account key (secret: never commit)
+service_account.json
+service_account*.json
+
+# Python virtual environment and cache files
+.venv/
+__pycache__/
+*.pyc
