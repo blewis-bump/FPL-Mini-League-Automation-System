@@ -1,5 +1,7 @@
 """Everything that talks to the FPL website: requests, JSON, and turning responses into tables."""
 
+import time
+
 import requests
 import pandas as pd
 
@@ -8,6 +10,31 @@ BASE_URL = "https://fantasy.premierleague.com/api"
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 }
+
+RETRIES = 3     # tries per request before giving up
+RETRY_WAIT = 2  # seconds to wait before the first retry; doubles each time (2s, then 4s)
+BUSY_STATUS_CODES = (429, 500, 502, 503, 504)  # "too many requests" / server busy: worth retrying
+
+
+def get_with_retry(url, headers, params=None):
+    """
+    requests.get with a 10-second timeout that tries again when FPL is slow:
+    a timeout, a dropped connection, or a busy-server status code.
+    Other replies (200, 404, ...) are returned straight away for the caller to check.
+    """
+    for attempt in range(1, RETRIES + 1):
+        try:
+            response = requests.get(url, headers=headers, params=params, timeout=10)
+        except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+            if attempt == RETRIES:
+                raise  # out of tries: let the caller (and the menu) see the error
+        else:
+            if response.status_code not in BUSY_STATUS_CODES or attempt == RETRIES:
+                return response
+
+        wait = RETRY_WAIT * 2 ** (attempt - 1)
+        print(f"  FPL is slow to respond, retrying in {wait}s (try {attempt + 1} of {RETRIES})...")
+        time.sleep(wait)
 
 
 # Build URL + headers
@@ -24,12 +51,11 @@ def fetch_league_standings(league_id):
     page = 1
 
     while True:
-        # send GET request (with page number and a 10-second timeout)
-        response = requests.get(
+        # send GET request (with page number and a 10-second timeout, retried if FPL is slow)
+        response = get_with_retry(
             url,
             headers=headers,
             params={"page_standings": page},
-            timeout=10,
         )
 
         # check status code 200?
@@ -85,7 +111,7 @@ def fetch_manager_gameweek_picks(entry_id, gameweek):
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
     }
 
-    response = requests.get(url, headers=headers, timeout=10)
+    response = get_with_retry(url, headers=headers)
     if response.status_code == 200:
         return response.json()
     else:
@@ -97,7 +123,7 @@ def fetch_manager_gameweek_picks(entry_id, gameweek):
 
 def fetch_json(url):
     """GET a URL and return the parsed JSON, or raise an error with the status code."""
-    response = requests.get(url, headers=HEADERS, timeout=10)
+    response = get_with_retry(url, headers=HEADERS)
     if response.status_code != 200:
         raise Exception(f"Request failed: HTTP {response.status_code} for {url}")
     return response.json()
@@ -132,12 +158,18 @@ def build_league_history(standings_df):
                     "points": gw["points"],                     # gameweek score
                     "transfer_cost": gw["event_transfers_cost"],  # points lost to hits
                     "bench_points": gw["points_on_bench"],
+                    "total_points": gw["total_points"],         # season total after this gameweek
                 }
             )
 
     history = pd.DataFrame(rows)
-    # what actually counted towards the season total
-    history["net_points"] = history["points"] - history["transfer_cost"]
+    # what actually counted this gameweek: how much the season total went up since the last one
+    history = history.sort_values(["Manager", "Team", "gameweek"])
+    history["net_points"] = (
+        history.groupby(["Manager", "Team"])["total_points"].diff()
+        .fillna(history["total_points"])   # a manager's first gameweek: the total is that week's score
+        .astype(int)
+    )
     return history
 
 
