@@ -28,6 +28,7 @@ def print_table(title, df):
 
 def run_menu(league_name, standings_df, bootstrap):
     latest = fpl_api.latest_finished_gameweek(bootstrap)
+    upcoming_gw = fpl_api.next_gameweek(bootstrap)
     history_df = None  # fetched the first time a feature needs it, then reused
     fixtures_df = None  # same idea: fetched once, then reused
 
@@ -40,6 +41,7 @@ def run_menu(league_name, standings_df, bootstrap):
 5. Hall of fame
 6. 1st place manager's GW1 picks
 7. Team attack & defence form
+8. Next gameweek matchups
 0. Exit
 """
 
@@ -53,6 +55,10 @@ def run_menu(league_name, standings_df, bootstrap):
 
         if choice in ("3", "4", "5") and latest is None:
             print("No gameweek has finished yet.")
+            continue
+
+        if choice == "8" and upcoming_gw is None:
+            print("There is no upcoming gameweek: the season is over.")
             continue
 
         try:
@@ -101,6 +107,15 @@ def run_menu(league_name, standings_df, bootstrap):
                 form_df = stats.team_form(bootstrap, fixtures_df)
                 print_table("STRONGEST ATTACKS (last 5 matches)", stats.strongest_attacks(form_df))
                 print_table("STRONGEST DEFENCES (last 5 matches)", stats.strongest_defences(form_df))
+
+            elif choice == "8":
+                if fixtures_df is None:
+                    print("Fetching fixtures...")
+                    fixtures_df = fpl_api.fetch_fixtures()
+                form_df = stats.team_form(bootstrap, fixtures_df)
+                matchups_df = stats.next_gameweek_matchups(bootstrap, fixtures_df, form_df, upcoming_gw)
+                print_table(f"BEST ATTACKING MATCHUPS - GW{upcoming_gw}", stats.best_attacking_matchups(matchups_df))
+                print_table(f"BEST CLEAN SHEET CHANCES - GW{upcoming_gw}", stats.best_clean_sheet_matchups(matchups_df))
 
             else:
                 print("Please choose one of the numbers in the menu.")
