@@ -181,3 +181,46 @@ def next_gameweek(bootstrap):
     """The upcoming gameweek number (the next deadline), or None after the last gameweek."""
     upcoming = [event["id"] for event in bootstrap["events"] if event["is_next"]]
     return upcoming[0] if upcoming else None
+
+
+def build_league_picks(standings_df, gameweek):
+    """Every manager's 15 picks for one gameweek: one row per manager per player."""
+    rows = []
+    for _, manager in standings_df.iterrows():
+        data = fetch_manager_gameweek_picks(manager["player_id"], gameweek)
+        if data is None:  # e.g. the manager joined FPL after this gameweek
+            continue
+        for pick in data["picks"]:
+            rows.append(
+                {
+                    "Manager": manager["Manager"],
+                    "Team": manager["Team"],
+                    "active_chip": data["active_chip"],      # e.g. "3xc" for triple captain
+                    "element": pick["element"],              # the footballer's ID
+                    "slot": pick["position"],                # 1-11 starting XI, 12-15 bench
+                    "is_captain": pick["is_captain"],
+                    "is_vice_captain": pick["is_vice_captain"],
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def fetch_manager_chips(entry_id):
+    """The chips one manager has played this season, e.g. [{"name": "bboost", "event": 12}, ...]."""
+    return fetch_json(f"{BASE_URL}/entry/{entry_id}/history/")["chips"]
+
+
+def build_league_chips(standings_df):
+    """One row per chip played, for everyone in the league."""
+    rows = []
+    for _, manager in standings_df.iterrows():
+        for chip in fetch_manager_chips(manager["player_id"]):
+            rows.append(
+                {
+                    "gameweek": chip["event"],
+                    "Manager": manager["Manager"],
+                    "Team": manager["Team"],
+                    "chip": chip["name"],  # "bboost", "3xc", "freehit" or "wildcard"
+                }
+            )
+    return pd.DataFrame(rows, columns=["gameweek", "Manager", "Team", "chip"])
