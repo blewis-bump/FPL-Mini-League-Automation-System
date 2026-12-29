@@ -71,6 +71,8 @@ def hall_of_fame(history_df, up_to_gameweek):
         .sort_values(["wins", "best_winning_score"], ascending=False)
     )
     return roll_of_honour, leaderboard
+
+
 def team_form(bootstrap, fixtures_df, last_n=5):
     """
     Attack and defence numbers for every club, per game:
@@ -129,6 +131,8 @@ def strongest_defences(team_form_df):
     return team_form_df.sort_values(
         by=["form_conceded_pg", "conceded_pg"], ascending=True
     ).reset_index(drop=True)
+
+
 def next_gameweek_matchups(bootstrap, fixtures_df, team_form_df, gameweek):
     """
     Every club's match in `gameweek`, with its own form and its opponent's form side by side.
@@ -182,3 +186,116 @@ def best_clean_sheet_matchups(matchups_df, top=5):
         return matchups_df
     best = matchups_df.sort_values(by="cs_score", ascending=True).head(top)
     return best[["club", "venue", "opponent", "form_conceded_pg", "opp_form_scored_pg", "cs_score"]]
+
+
+def captain_report(bootstrap, picks_df, live_df):
+    """
+    One row per manager for one gameweek:
+      captain_points: what the captain earned with the armband (points x 2, or x 3 with triple captain)
+      regret:         extra points the best starting XI player would have earned as captain
+    If the captain didn't play and the vice-captain did, the vice-captain counts as captain.
+    picks_df is from fpl_api.build_league_picks(), live_df from fpl_api.fetch_gameweek_live().
+    """
+    if picks_df.empty:
+        return pd.DataFrame()
+
+    names = pd.DataFrame(bootstrap["elements"]).set_index("id")["web_name"]
+    live = live_df.set_index("id")
+
+    picks = picks_df.copy()
+    picks["player"] = picks["element"].map(names)
+    picks["raw_points"] = picks["element"].map(live["points"]).fillna(0).astype(int)
+    picks["minutes"] = picks["element"].map(live["minutes"]).fillna(0).astype(int)
+
+    rows = []
+    for (manager, team), squad in picks.groupby(["Manager", "Team"], sort=False):
+        chip = squad["active_chip"].iloc[0]
+        if pd.isna(chip):  # no chip played (pandas turns None into NaN)
+            chip = ""
+        multiplier = 3 if chip == "3xc" else 2
+
+        captain = squad[squad["is_captain"]].iloc[0]
+        vice = squad[squad["is_vice_captain"]].iloc[0]
+        armband = captain
+        captain_name = captain["player"]
+        if captain["minutes"] == 0 and vice["minutes"] > 0:
+            armband = vice
+            captain_name = f"{vice['player']} (VC)"
+
+        # only the starting XI can wear the armband
+        starters = squad[squad["slot"] <= 11]
+        best = starters.loc[starters["raw_points"].idxmax()]
+
+        rows.append(
+            {
+                "Manager": manager,
+                "Team": team,
+                "chip": chip,
+                "captain": captain_name,
+                "captain_raw": armband["raw_points"],
+                "captain_points": armband["raw_points"] * multiplier,
+                "best_pick": best["player"],
+                "best_raw": best["raw_points"],
+                # the armband adds (multiplier - 1) x points on top of the normal score
+                "regret": (best["raw_points"] - armband["raw_points"]) * (multiplier - 1),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def captain_points_table(captain_df):
+    """Managers sorted by captain points, highest first."""
+    if captain_df.empty:
+        return captain_df
+    table = captain_df.sort_values(by="captain_points", ascending=False)
+    return table[["Manager", "Team", "chip", "captain", "captain_raw", "captain_points"]]
+
+
+def captain_regret_table(captain_df):
+    """Managers sorted by captain regret, biggest regret first."""
+    if captain_df.empty:
+        return captain_df
+    table = captain_df.sort_values(by="regret", ascending=False)
+    return table[["Manager", "Team", "captain", "captain_raw", "best_pick", "best_raw", "regret"]]
+
+
+def bench_points_wasted(history_df, chips_df, up_to_gameweek):
+    """
+    Returns two tables:
+      leaderboard: each manager's bench points wasted this season, highest first
+      worst_weeks: the five biggest single-week bench hauls in the league
+    Bench Boost weeks are left out, because the bench points counted that week.
+    history_df is from fpl_api.build_league_history(), chips_df from fpl_api.build_league_chips().
+    """
+    weeks = history_df[history_df["gameweek"] <= up_to_gameweek].copy()
+
+    bench_boosts = chips_df[chips_df["chip"] == "bboost"][["gameweek", "Manager"]]
+    bench_boosts = bench_boosts.assign(bench_boost=True)
+    weeks = weeks.merge(bench_boosts, on=["gameweek", "Manager"], how="left")
+    weeks = weeks[weeks["bench_boost"] != True]
+
+    if weeks.empty:
+        return pd.DataFrame(), pd.DataFrame()
+
+    worst_row = weeks.loc[weeks.groupby("Manager")["bench_points"].idxmax()]
+    worst_row = worst_row.assign(
+        worst_week=worst_row["gameweek"].astype(str).radd("GW")
+        + " (" + worst_row["bench_points"].astype(str) + ")"
+    )[["Manager", "worst_week"]]
+
+    leaderboard = (
+        weeks.groupby(["Manager", "Team"])
+        .agg(
+            bench_points_wasted=("bench_points", "sum"),
+            per_gameweek=("bench_points", "mean"),
+        )
+        .reset_index()
+        .merge(worst_row, on="Manager", how="left")
+        .sort_values("bench_points_wasted", ascending=False)
+        .round(2)
+    )
+
+    worst_weeks = weeks.sort_values("bench_points", ascending=False).head(5)[
+        ["gameweek", "Manager", "Team", "bench_points"]
+    ]
+    return leaderboard, worst_weeks
